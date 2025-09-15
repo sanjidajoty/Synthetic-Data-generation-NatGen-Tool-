@@ -1,0 +1,30 @@
+tar_directory_for_file(GsfInfileTar *dir, const char *name, gboolean last) {
+  const char *s = name;
+  while (1) {
+    const char *s0 = s;
+    char *dirname; /* Find a directory component, if any.  */
+    while (1) {
+      if (0 == *s) {
+        if (last && s0 != s)
+          break;
+        else
+          return dir;
+      } /* This is deliberately slash-only.  */
+      if ('   / ' == *s)
+        break;
+      s++;
+    }
+    dirname = g_strndup(s0, s - s0);
+    while ('   / ' == *s)
+      s++;
+    if (0 != strcmp(dirname, ".")) {
+      GsfInput *subdir = gsf_infile_child_by_name(GSF_INFILE(dir), dirname);
+      if (subdir) { /* Undo the ref. */
+        g_object_unref(subdir);
+        dir = GSF_INFILE_TAR(subdir);
+      } else
+        dir = tar_create_dir(dir, dirname);
+    }
+    g_free(dirname);
+  }
+}

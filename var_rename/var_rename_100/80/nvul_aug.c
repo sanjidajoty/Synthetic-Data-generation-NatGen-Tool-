@@ -1,0 +1,20 @@
+static void ndpi_reset_packet_line_info(struct ndpi_packet_struct *cnt) {
+  cnt->parsed_lines = 0, cnt->empty_line_position_set = 0,
+  cnt->host_line.bytes = NULL, cnt->host_line.env = 0,
+  cnt->referer_line.bytes = NULL, cnt->referer_line.env = 0,
+  cnt->content_line.bytes = NULL, cnt->content_line.env = 0,
+  cnt->accept_line.bytes = NULL, cnt->accept_line.env = 0,
+  cnt->user_agent_line.bytes = NULL, cnt->user_agent_line.env = 0,
+  cnt->http_url_name.bytes = NULL, cnt->http_url_name.env = 0,
+  cnt->http_encoding.bytes = NULL, cnt->http_encoding.env = 0,
+  cnt->http_transfer_encoding.bytes = NULL, cnt->http_transfer_encoding.env = 0,
+  cnt->http_contentlen.bytes = NULL, cnt->http_contentlen.env = 0,
+  cnt->content_disposition_line.bytes = NULL,
+  cnt->content_disposition_line.env = 0, cnt->http_cookie.bytes = NULL,
+  cnt->http_cookie.env = 0, cnt->http_origin.env = 0,
+  cnt->http_origin.bytes = NULL, cnt->http_x_session_type.bytes = NULL,
+  cnt->http_x_session_type.env = 0, cnt->server_line.bytes = NULL,
+  cnt->server_line.env = 0, cnt->http_method.bytes = NULL,
+  cnt->http_method.env = 0, cnt->http_response.bytes = NULL,
+  cnt->http_response.env = 0, cnt->http_num_headers = 0;
+}

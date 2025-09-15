@@ -1,0 +1,14 @@
+<component name="libraryTable">
+  <library name="Synthetic_Data">
+    <CLASSES>
+      <root url="jar://$PROJECT_DIR$/var_rename.zip!/" />
+      <root url="jar://$PROJECT_DIR$/oprnd_swap 2.zip!/" />
+      <root url="jar://$PROJECT_DIR$/block_swap.zip!/" />
+      <root url="jar://$PROJECT_DIR$/augmented_combined_v2.zip!/" />
+      <root url="jar://$PROJECT_DIR$/augmented_combined.zip!/" />
+      <root url="jar://$PROJECT_DIR$/oprnd_swap.zip!/" />
+    </CLASSES>
+    <JAVADOC />
+    <SOURCES />
+  </library>
+</component>

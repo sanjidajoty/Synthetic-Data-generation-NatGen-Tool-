@@ -1,0 +1,57 @@
+ def operand_swap(cls, code_str, parser):
+        code = code_str.encode()
+        root = parser.parse_code(code)
+        expressions = cls.extract_expression(root, code)
+        ex=expressions
+        ex_num = len(ex)
+        # print("number of expression",ex_num)
+        # print("tttttt:",num)
+        # num_opr_change= math.ceil(0.5*len(expressions))
+        # print("sssss:",num_opr_change)
+        success = False
+        count = 0
+        changed_indices = set()
+
+        try:
+            # while not success and len(expressions) > 0:
+            while len(ex) > 0:
+                selected_exp = np.random.choice(expressions)
+                expressions.remove(selected_exp)
+                
+                if(count!=0):
+                # Skip expressions that have already been changed
+                    if selected_exp.start_point.line in changed_indices:
+                        continue
+
+                bin_exp = selected_exp
+                condition = code[bin_exp.start_byte:bin_exp.end_byte].decode()
+                # print("Condition before opswap:",condition)
+                bin_exp = bin_exp.children
+                left_oprd = bin_exp[0]
+                operator = bin_exp[1]
+                right_oprd = bin_exp[2]
+
+                try:
+                    print("pass")
+                    code_list = cls.get_tokens_for_opswap(code, root, left_oprd, operator, right_oprd)[0]
+                    code_string = ""
+                    for w in code_list:
+                        code_string = code_string + w + " "
+                    code_string = code_string.strip()
+                    code = code_string.encode()
+                    root = parser.parse_code(code)
+                    expressions = cls.extract_expression(root, code)
+                    count += 1
+                    success = True
+                    # print("Condition afetr opswap:",code_string)
+
+                except:
+                    # print("Fail")
+                    success = False
+                    continue
+        except:
+            pass
+        if not success:
+            code_string = cls.beautify_java_code(get_tokens(code_str, root))
+        # print("number of sucessful operator change",count)
+        return code_string, success

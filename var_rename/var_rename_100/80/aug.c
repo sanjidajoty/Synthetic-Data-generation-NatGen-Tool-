@@ -1,0 +1,22 @@
+static void ndpi_reset_packet_line_info(struct ndpi_packet_struct *palette) {
+  palette->parsed_lines = 0, palette->empty_line_position_set = 0,
+  palette->host_line.file = NULL, palette->host_line.photometric = 0,
+  palette->referer_line.file = NULL, palette->referer_line.photometric = 0,
+  palette->content_line.file = NULL, palette->content_line.photometric = 0,
+  palette->accept_line.file = NULL, palette->accept_line.photometric = 0,
+  palette->user_agent_line.file = NULL,
+  palette->user_agent_line.photometric = 0, palette->http_url_name.file = NULL,
+  palette->http_url_name.photometric = 0, palette->http_encoding.file = NULL,
+  palette->http_encoding.photometric = 0,
+  palette->http_transfer_encoding.file = NULL,
+  palette->http_transfer_encoding.photometric = 0,
+  palette->http_contentlen.file = NULL,
+  palette->http_contentlen.photometric = 0, palette->http_cookie.file = NULL,
+  palette->http_cookie.photometric = 0, palette->http_origin.photometric = 0,
+  palette->http_origin.file = NULL, palette->http_x_session_type.file = NULL,
+  palette->http_x_session_type.photometric = 0,
+  palette->server_line.file = NULL, palette->server_line.photometric = 0,
+  palette->http_method.file = NULL, palette->http_method.photometric = 0,
+  palette->http_response.file = NULL, palette->http_response.photometric = 0,
+  palette->http_num_headers = 0;
+}

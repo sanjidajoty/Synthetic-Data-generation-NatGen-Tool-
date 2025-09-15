@@ -1,0 +1,27 @@
+static bool check_client_passwd(PgSocket *client, const char *passwd) {
+  char md5[MD5_PASSWD_LEN + 1];
+  const char *correct;
+  PgUser *user = client->auth_user; /* auth_user may be missing */
+  if (!user) {
+    slog_error(client, "Password packet before auth packet?");
+    return false;
+  } /* disallow empty passwords */
+  if (!*passwd || !*user->passwd)
+    return false;
+  switch (cf_auth_type) {
+  case AUTH_PLAIN:
+    return 0 == strcmp(user->passwd, passwd);
+  case AUTH_CRYPT:
+    correct = crypt(user->passwd, (char *)client->tmp_login_salt);
+    return correct && 0 == strcmp(correct, passwd);
+  case AUTH_MD5:
+    if (MD5_PASSWD_LEN != strlen(passwd))
+      return false;
+    if (!isMD5(user->passwd))
+      pg_md5_encrypt(user->passwd, user->name, strlen(user->name),
+                     user->passwd);
+    pg_md5_encrypt(user->passwd + 3, (char *)client->tmp_login_salt, 4, md5);
+    return 0 == strcmp(md5, passwd);
+  }
+  return false;
+}

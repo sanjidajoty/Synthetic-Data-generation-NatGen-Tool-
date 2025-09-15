@@ -1,0 +1,46 @@
+def operand_swap(cls, code_str, parser):
+        code = code_str.encode()
+        root = parser.parse_code(code)
+        expressions = cls.extract_expression(root, code)
+        ex_num = len(expressions)
+        success = False
+        count = 0
+
+        try:
+            # Iterate through all expressions
+            for selected_exp in expressions:
+                bin_exp = selected_exp
+                condition = code[bin_exp.start_byte:bin_exp.end_byte].decode()
+                print("condition:", condition)
+                bin_exp = bin_exp.children
+                left_oprd = bin_exp[0]
+                operator = bin_exp[1]
+                right_oprd = bin_exp[2]
+
+                try:
+                    print("Pass")
+                    code_list = cls.get_tokens_for_opswap(code, root, left_oprd, operator, right_oprd)[0]
+                    code_string = " ".join(code_list).strip()
+                    count += 1
+                    success = True
+                except Exception as e:
+                    print(f"Fail: {e}")
+                    success = False
+                    continue
+
+            # If all expressions were successfully swapped, code_string will contain all changes
+            if success:
+                code = code_string.encode()
+                root = parser.parse_code(code)
+                expressions = cls.extract_expression(root, code)
+
+        except Exception as e:
+            print(f"Exception during loop: {e}")
+            pass
+
+        if not success:
+            code_string = cls.beautify_java_code(get_tokens(code_str, root))
+
+        print("Number of successful operator changes:", count)
+        return code_string, success
+

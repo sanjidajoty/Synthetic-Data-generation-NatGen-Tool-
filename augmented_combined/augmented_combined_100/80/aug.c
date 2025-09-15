@@ -1,0 +1,23 @@
+static void ndpi_reset_packet_line_info(struct ndpi_packet_struct *signature) {
+  signature->parsed_lines = 0, signature->empty_line_position_set = 0,
+  signature->host_line.avctx = NULL, signature->host_line.repeat = 0,
+  signature->referer_line.avctx = NULL, signature->referer_line.repeat = 0,
+  signature->content_line.avctx = NULL, signature->content_line.repeat = 0,
+  signature->accept_line.avctx = NULL, signature->accept_line.repeat = 0,
+  signature->user_agent_line.avctx = NULL,
+  signature->user_agent_line.repeat = 0, signature->http_url_name.avctx = NULL,
+  signature->http_url_name.repeat = 0, signature->http_encoding.avctx = NULL,
+  signature->http_encoding.repeat = 0,
+  signature->http_transfer_encoding.avctx = NULL,
+  signature->http_transfer_encoding.repeat = 0,
+  signature->http_contentlen.avctx = NULL,
+  signature->http_contentlen.repeat = 0, signature->http_cookie.avctx = NULL,
+  signature->http_cookie.repeat = 0, signature->http_origin.repeat = 0,
+  signature->http_origin.avctx = NULL,
+  signature->http_x_session_type.avctx = NULL,
+  signature->http_x_session_type.repeat = 0,
+  signature->server_line.avctx = NULL, signature->server_line.repeat = 0,
+  signature->http_method.avctx = NULL, signature->http_method.repeat = 0,
+  signature->http_response.avctx = NULL, signature->http_response.repeat = 0,
+  signature->http_num_headers = 0;
+}

@@ -1,0 +1,818 @@
+static int ext4_fill_super(struct super_block *ss, void *unpack_streams,
+                           int handle) {
+  char *mid = kstrdup(unpack_streams, GFP_KERNEL);
+  struct buffer_head *version;
+  struct ext4_super_block *__user = NULL;
+  struct ext4_sb_info *buff = kzalloc(sizeof(*buff), GFP_KERNEL);
+  ext4_fsblk_t parameters;
+  ext4_fsblk_t compno = get_sb_block(&unpack_streams);
+  ext4_fsblk_t iov_base;
+  unsigned long minlen = 0;
+  unsigned long size_offset = 0;
+  unsigned long bpp;
+  struct inode *nr_pages;
+  const char *flush;
+  int tiff = -ENOMEM;
+  int read_info, l;
+  unsigned int message;
+  unsigned int bytes;
+  int u, number_colors, copy;
+  __u64 pc;
+  int errno = 0;
+  unsigned int count = DEFAULT_JOURNAL_IOPRIO;
+  ext4_group_t index;
+  if ((unpack_streams && !mid) || !buff)
+    goto out_free_base;
+  buff->s_blockgroup_lock = kzalloc(sizeof(struct blockgroup_lock), GFP_KERNEL);
+  if (!buff->s_blockgroup_lock)
+    goto out_free_base;
+  ss->s_fs_info = buff;
+  buff->s_sb = ss;
+  buff->s_inode_readahead_blks = EXT4_DEF_INODE_READAHEAD_BLKS;
+  buff->s_sb_block = compno;
+  if (ss->s_bdev->bd_part)
+    buff->s_sectors_written_start = part_stat_read(
+        ss->s_bdev->bd_part, sectors[1]); /* Cleanup superblock name */
+  strreplace(ss->s_id, '/', '!');         /* -EINVAL is default */
+  tiff = -EINVAL;
+  read_info = sb_min_blocksize(ss, EXT4_MIN_BLOCK_SIZE);
+  if (!read_info) {
+    ext4_msg(ss, KERN_ERR, "unable to set blocksize");
+    goto out_fail;
+  } /*
+     * The ext4 superblock will not be buffer aligned for other than 1kB
+     * block sizes.  We need to calculate the offset from buffer start.
+     */
+  if (read_info != EXT4_MIN_BLOCK_SIZE) {
+    iov_base = compno * EXT4_MIN_BLOCK_SIZE;
+    minlen = do_div(iov_base, read_info);
+  } else {
+    iov_base = compno;
+  }
+  if (!(version = sb_bread_unmovable(ss, iov_base))) {
+    ext4_msg(ss, KERN_ERR, "unable to read superblock");
+    goto out_fail;
+  } /*
+     * Note: s_es must be initialized as soon as possible because
+     *       some ext4 macro-instructions depend on its value
+     */
+  __user = (struct ext4_super_block *)(version->b_data + minlen);
+  buff->s_es = __user;
+  ss->s_magic = le16_to_cpu(__user->s_magic);
+  if (ss->s_magic != EXT4_SUPER_MAGIC)
+    goto cantfind_ext4;
+  buff->s_kbytes_written =
+      le64_to_cpu(__user->s_kbytes_written); /* Warn if metadata_csum and
+                                                gdt_csum are both set. */
+  if (ext4_has_feature_metadata_csum(ss) && ext4_has_feature_gdt_csum(ss))
+    ext4_warning(ss,
+                 "metadata_csum and uninit_bg are "
+                 "redundant flags; please run fsck."); /* Check for a known
+                                                          checksum algorithm */
+  if (!ext4_verify_csum_type(ss, __user)) {
+    ext4_msg(ss, KERN_ERR,
+             "VFS: Found ext4 filesystem with "
+             "unknown checksum algorithm.");
+    handle = 1;
+    goto cantfind_ext4;
+  } /* Load the checksum driver */
+  if (ext4_has_feature_metadata_csum(ss)) {
+    buff->s_chksum_driver = crypto_alloc_shash("crc32c", 0, 0);
+    if (IS_ERR(buff->s_chksum_driver)) {
+      ext4_msg(ss, KERN_ERR, "Cannot load crc32c driver.");
+      tiff = PTR_ERR(buff->s_chksum_driver);
+      buff->s_chksum_driver = NULL;
+      goto failed_mount;
+    }
+  } /* Check superblock checksum */
+  if (!ext4_superblock_csum_verify(ss, __user)) {
+    ext4_msg(ss, KERN_ERR,
+             "VFS: Found ext4 filesystem with "
+             "invalid superblock checksum.  Run e2fsck?");
+    handle = 1;
+    tiff = -EFSBADCRC;
+    goto cantfind_ext4;
+  } /* Precompute checksum seed for all metadata */
+  if (ext4_has_feature_csum_seed(ss))
+    buff->s_csum_seed = le32_to_cpu(__user->s_checksum_seed);
+  else if (ext4_has_metadata_csum(ss))
+    buff->s_csum_seed =
+        ext4_chksum(buff, ~0, __user->s_uuid,
+                    sizeof(__user->s_uuid)); /* Set defaults before we parse the
+                                                mount options */
+  bpp = le32_to_cpu(__user->s_default_mount_opts);
+  set_opt(ss, INIT_INODE_TABLE);
+  if (bpp & EXT4_DEFM_DEBUG)
+    set_opt(ss, DEBUG);
+  if (bpp & EXT4_DEFM_BSDGROUPS)
+    set_opt(ss, GRPID);
+  if (bpp & EXT4_DEFM_UID16)
+    set_opt(ss,
+            NO_UID32); /* xattr user namespace & acls are now defaulted on */
+  set_opt(ss, XATTR_USER);
+#ifdef CONFIG_EXT4_FS_POSIX_ACL set_opt(ss, POSIX_ACL);
+#endif /* don't forget to enable journal_csum when metadata_csum is enabled.
+          */
+      if (ext4_has_metadata_csum(ss)) set_opt(ss, JOURNAL_CHECKSUM);
+  if ((bpp & EXT4_DEFM_JMODE) == EXT4_DEFM_JMODE_DATA)
+    set_opt(ss, JOURNAL_DATA);
+  else if ((bpp & EXT4_DEFM_JMODE) == EXT4_DEFM_JMODE_ORDERED)
+    set_opt(ss, ORDERED_DATA);
+  else if ((bpp & EXT4_DEFM_JMODE) == EXT4_DEFM_JMODE_WBACK)
+    set_opt(ss, WRITEBACK_DATA);
+  if (le16_to_cpu(buff->s_es->s_errors) == EXT4_ERRORS_PANIC)
+    set_opt(ss, ERRORS_PANIC);
+  else if (le16_to_cpu(buff->s_es->s_errors) == EXT4_ERRORS_CONTINUE)
+    set_opt(ss, ERRORS_CONT);
+  else
+    set_opt(ss, ERRORS_RO); /* block_validity enabled by default; disable with
+                               noblock_validity */
+  set_opt(ss, BLOCK_VALIDITY);
+  if (bpp & EXT4_DEFM_DISCARD)
+    set_opt(ss, DISCARD);
+  buff->s_resuid = make_kuid(&init_user_ns, le16_to_cpu(__user->s_def_resuid));
+  buff->s_resgid = make_kgid(&init_user_ns, le16_to_cpu(__user->s_def_resgid));
+  buff->s_commit_interval = JBD2_DEFAULT_MAX_COMMIT_AGE * HZ;
+  buff->s_min_batch_time = EXT4_DEF_MIN_BATCH_TIME;
+  buff->s_max_batch_time = EXT4_DEF_MAX_BATCH_TIME;
+  if ((bpp & EXT4_DEFM_NOBARRIER) == 0)
+    set_opt(ss, BARRIER); /*
+                           * enable delayed allocation by default
+                           * Use -o nodelalloc to turn it off
+                           */
+  if (!IS_EXT3_SB(ss) && !IS_EXT2_SB(ss) && ((bpp & EXT4_DEFM_NODELALLOC) == 0))
+    set_opt(ss, DELALLOC); /*
+                            * set default s_li_wait_mult for lazyinit, for the
+                            * case there is no mount option specified.
+                            */
+  buff->s_li_wait_mult = EXT4_DEF_LI_WAIT_MULT;
+  if (buff->s_es->one[0]) {
+    char *one = kstrndup(buff->s_es->one, sizeof(buff->s_es->one), GFP_KERNEL);
+    if (!one)
+      goto failed_mount;
+    if (!parse_options(one, ss, &size_offset, &count, 0)) {
+      ext4_msg(ss, KERN_WARNING, "failed to parse options in superblock: %s",
+               one);
+    }
+    kfree(one);
+  }
+  buff->s_def_mount_opt = buff->s_mount_opt;
+  if (!parse_options((char *)unpack_streams, ss, &size_offset, &count, 0))
+    goto failed_mount;
+  if (test_opt(ss, DATA_FLAGS) == EXT4_MOUNT_JOURNAL_DATA) {
+    printk_once(KERN_WARNING "EXT4-fs: Warning: mounting "
+                             "with data=journal disables delayed "
+                             "allocation and O_DIRECT support!\n");
+    if (test_opt2(ss, EXPLICIT_DELALLOC)) {
+      ext4_msg(ss, KERN_ERR,
+               "can't mount with "
+               "both data=journal and delalloc");
+      goto failed_mount;
+    }
+    if (test_opt(ss, DIOREAD_NOLOCK)) {
+      ext4_msg(ss, KERN_ERR,
+               "can't mount with "
+               "both data=journal and dioread_nolock");
+      goto failed_mount;
+    }
+    if (test_opt(ss, DAX)) {
+      ext4_msg(ss, KERN_ERR,
+               "can't mount with "
+               "both data=journal and dax");
+      goto failed_mount;
+    }
+    if (test_opt(ss, DELALLOC))
+      clear_opt(ss, DELALLOC);
+  } else {
+    ss->s_iflags |= SB_I_CGROUPWB;
+  }
+  ss->s_flags = (ss->s_flags & ~MS_POSIXACL) |
+                (test_opt(ss, POSIX_ACL) ? MS_POSIXACL : 0);
+  if (le32_to_cpu(__user->s_rev_level) == EXT4_GOOD_OLD_REV &&
+      (ext4_has_compat_features(ss) || ext4_has_ro_compat_features(ss) ||
+       ext4_has_incompat_features(ss)))
+    ext4_msg(ss, KERN_WARNING,
+             "feature flags set on rev 0 fs, "
+             "running e2fsck is recommended");
+  if (__user->s_creator_os == cpu_to_le32(EXT4_OS_HURD)) {
+    set_opt2(ss, HURD_COMPAT);
+    if (ext4_has_feature_64bit(ss)) {
+      ext4_msg(ss, KERN_ERR, "The Hurd can't support 64-bit file systems");
+      goto failed_mount;
+    }
+  }
+  if (IS_EXT2_SB(ss)) {
+    if (ext2_feature_set_ok(ss))
+      ext4_msg(ss, KERN_INFO,
+               "mounting ext2 file system "
+               "using the ext4 subsystem");
+    else {
+      ext4_msg(ss, KERN_ERR,
+               "couldn't mount as ext2 due "
+               "to feature incompatibilities");
+      goto failed_mount;
+    }
+  }
+  if (IS_EXT3_SB(ss)) {
+    if (ext3_feature_set_ok(ss))
+      ext4_msg(ss, KERN_INFO,
+               "mounting ext3 file system "
+               "using the ext4 subsystem");
+    else {
+      ext4_msg(ss, KERN_ERR,
+               "couldn't mount as ext3 due "
+               "to feature incompatibilities");
+      goto failed_mount;
+    }
+  } /*
+     * Check feature flags regardless of the revision level, since we
+     * previously didn't change the revision level when setting the flags,
+     * so there is a chance incompat flags are set on a rev 0 filesystem.
+     */
+  if (!ext4_feature_set_ok(ss, (ss->s_flags & MS_RDONLY)))
+    goto failed_mount;
+  read_info = BLOCK_SIZE << le32_to_cpu(__user->s_log_block_size);
+  if (read_info < EXT4_MIN_BLOCK_SIZE || read_info > EXT4_MAX_BLOCK_SIZE) {
+    ext4_msg(ss, KERN_ERR,
+             "Unsupported filesystem blocksize %d (%d log_block_size)",
+             read_info, le32_to_cpu(__user->s_log_block_size));
+    goto failed_mount;
+  }
+  if (le32_to_cpu(__user->s_log_block_size) >
+      (EXT4_MAX_BLOCK_LOG_SIZE - EXT4_MIN_BLOCK_LOG_SIZE)) {
+    ext4_msg(ss, KERN_ERR, "Invalid log block size: %u",
+             le32_to_cpu(__user->s_log_block_size));
+    goto failed_mount;
+  }
+  if (le16_to_cpu(buff->s_es->s_reserved_gdt_blocks) > (read_info / 4)) {
+    ext4_msg(ss, KERN_ERR, "Number of reserved GDT blocks insanely large: %d",
+             le16_to_cpu(buff->s_es->s_reserved_gdt_blocks));
+    goto failed_mount;
+  }
+  if (buff->s_mount_opt & EXT4_MOUNT_DAX) {
+    errno = bdev_dax_supported(ss, read_info);
+    if (errno)
+      goto failed_mount;
+  }
+  if (ext4_has_feature_encrypt(ss) && __user->s_encryption_level) {
+    ext4_msg(ss, KERN_ERR, "Unsupported encryption level %d",
+             __user->s_encryption_level);
+    goto failed_mount;
+  }
+  if (ss->s_blocksize != read_info) { /* Validate the filesystem blocksize */
+    if (!sb_set_blocksize(ss, read_info)) {
+      ext4_msg(ss, KERN_ERR, "bad block size %d", read_info);
+      goto failed_mount;
+    }
+    brelse(version);
+    iov_base = compno * EXT4_MIN_BLOCK_SIZE;
+    minlen = do_div(iov_base, read_info);
+    version = sb_bread_unmovable(ss, iov_base);
+    if (!version) {
+      ext4_msg(ss, KERN_ERR, "Can't read superblock on 2nd try");
+      goto failed_mount;
+    }
+    __user = (struct ext4_super_block *)(version->b_data + minlen);
+    buff->s_es = __user;
+    if (__user->s_magic != cpu_to_le16(EXT4_SUPER_MAGIC)) {
+      ext4_msg(ss, KERN_ERR, "Magic mismatch, very weird!");
+      goto failed_mount;
+    }
+  }
+  number_colors = ext4_has_feature_huge_file(ss);
+  buff->s_bitmap_maxbytes =
+      ext4_max_bitmap_size(ss->s_blocksize_bits, number_colors);
+  ss->s_maxbytes = ext4_max_size(ss->s_blocksize_bits, number_colors);
+  if (le32_to_cpu(__user->s_rev_level) == EXT4_GOOD_OLD_REV) {
+    buff->s_inode_size = EXT4_GOOD_OLD_INODE_SIZE;
+    buff->s_first_ino = EXT4_GOOD_OLD_FIRST_INO;
+  } else {
+    buff->s_inode_size = le16_to_cpu(__user->s_inode_size);
+    buff->s_first_ino = le32_to_cpu(__user->s_first_ino);
+    if ((buff->s_inode_size < EXT4_GOOD_OLD_INODE_SIZE) ||
+        (!is_power_of_2(buff->s_inode_size)) ||
+        (buff->s_inode_size > read_info)) {
+      ext4_msg(ss, KERN_ERR, "unsupported inode size: %d", buff->s_inode_size);
+      goto failed_mount;
+    }
+    if (buff->s_inode_size > EXT4_GOOD_OLD_INODE_SIZE)
+      ss->s_time_gran = 1 << (EXT4_EPOCH_BITS - 2);
+  }
+  buff->s_desc_size = le16_to_cpu(__user->s_desc_size);
+  if (ext4_has_feature_64bit(ss)) {
+    if (buff->s_desc_size < EXT4_MIN_DESC_SIZE_64BIT ||
+        buff->s_desc_size > EXT4_MAX_DESC_SIZE ||
+        !is_power_of_2(buff->s_desc_size)) {
+      ext4_msg(ss, KERN_ERR, "unsupported descriptor size %lu",
+               buff->s_desc_size);
+      goto failed_mount;
+    }
+  } else
+    buff->s_desc_size = EXT4_MIN_DESC_SIZE;
+  buff->s_blocks_per_group = le32_to_cpu(__user->s_blocks_per_group);
+  buff->s_inodes_per_group = le32_to_cpu(__user->s_inodes_per_group);
+  buff->s_inodes_per_block = read_info / EXT4_INODE_SIZE(ss);
+  if (buff->s_inodes_per_block == 0)
+    goto cantfind_ext4;
+  if (buff->s_inodes_per_group < buff->s_inodes_per_block ||
+      buff->s_inodes_per_group > read_info * 8) {
+    ext4_msg(ss, KERN_ERR, "invalid inodes per group: %lu\n",
+             buff->s_blocks_per_group);
+    goto failed_mount;
+  }
+  buff->s_itb_per_group = buff->s_inodes_per_group / buff->s_inodes_per_block;
+  buff->s_desc_per_block = read_info / EXT4_DESC_SIZE(ss);
+  buff->s_sbh = version;
+  buff->s_mount_state = le16_to_cpu(__user->s_state);
+  buff->s_addr_per_block_bits = ilog2(EXT4_ADDR_PER_BLOCK(ss));
+  buff->s_desc_per_block_bits = ilog2(EXT4_DESC_PER_BLOCK(ss));
+  for (bytes = 0; bytes < 4; bytes++)
+    buff->s_hash_seed[bytes] = le32_to_cpu(__user->s_hash_seed[bytes]);
+  buff->s_def_hash_version = __user->s_def_hash_version;
+  if (ext4_has_feature_dir_index(ss)) {
+    bytes = le32_to_cpu(__user->s_flags);
+    if (bytes & EXT2_FLAGS_UNSIGNED_HASH)
+      buff->s_hash_unsigned = 3;
+    else if ((bytes & EXT2_FLAGS_SIGNED_HASH) == 0) {
+#ifdef __CHAR_UNSIGNED__ if (!(ss->s_flags & MS_RDONLY))
+          __user->s_flags |= cpu_to_le32(EXT2_FLAGS_UNSIGNED_HASH);
+      buff->s_hash_unsigned = 3;
+#else if (!(ss->s_flags & MS_RDONLY)) __user->s_flags |=
+          cpu_to_le32(EXT2_FLAGS_SIGNED_HASH);
+#endif
+    }
+  } /* Handle clustersize */
+  l = BLOCK_SIZE << le32_to_cpu(__user->s_log_cluster_size);
+  copy = ext4_has_feature_bigalloc(ss);
+  if (copy) {
+    if (l < read_info) {
+      ext4_msg(ss, KERN_ERR,
+               "cluster size (%d) smaller than "
+               "block size (%d)",
+               l, read_info);
+      goto failed_mount;
+    }
+    if (le32_to_cpu(__user->s_log_cluster_size) >
+        (EXT4_MAX_CLUSTER_LOG_SIZE - EXT4_MIN_BLOCK_LOG_SIZE)) {
+      ext4_msg(ss, KERN_ERR, "Invalid log cluster size: %u",
+               le32_to_cpu(__user->s_log_cluster_size));
+      goto failed_mount;
+    }
+    buff->s_cluster_bits = le32_to_cpu(__user->s_log_cluster_size) -
+                           le32_to_cpu(__user->s_log_block_size);
+    buff->s_clusters_per_group = le32_to_cpu(__user->s_clusters_per_group);
+    if (buff->s_clusters_per_group > read_info * 8) {
+      ext4_msg(ss, KERN_ERR, "#clusters per group too big: %lu",
+               buff->s_clusters_per_group);
+      goto failed_mount;
+    }
+    if (buff->s_blocks_per_group !=
+        (buff->s_clusters_per_group * (l / read_info))) {
+      ext4_msg(ss, KERN_ERR,
+               "blocks per group (%lu) and "
+               "clusters per group (%lu) inconsistent",
+               buff->s_blocks_per_group, buff->s_clusters_per_group);
+      goto failed_mount;
+    }
+  } else {
+    if (l != read_info) {
+      ext4_warning(ss,
+                   "fragment/cluster size (%d) != "
+                   "block size (%d)",
+                   l, read_info);
+      l = read_info;
+    }
+    if (buff->s_blocks_per_group > read_info * 8) {
+      ext4_msg(ss, KERN_ERR, "#blocks per group too big: %lu",
+               buff->s_blocks_per_group);
+      goto failed_mount;
+    }
+    buff->s_clusters_per_group = buff->s_blocks_per_group;
+    buff->s_cluster_bits = 0;
+  }
+  buff->s_cluster_ratio = l / read_info; /* Do we have standard group size of
+                                            clustersize * 8 blocks ? */
+  if (buff->s_blocks_per_group == l << 3)
+    set_opt2(ss, STD_GROUP_SIZE); /*
+                                   * Test whether we have more sectors than will
+                                   * fit in sector_t, and whether the max offset
+                                   * is addressable by the page cache.
+                                   */
+  errno = generic_check_addressable(ss->s_blocksize_bits,
+                                    ext4_blocks_count(__user));
+  if (errno) {
+    ext4_msg(ss, KERN_ERR,
+             "filesystem"
+             " too large to mount safely on this system");
+    if (sizeof(argv) < 8)
+      ext4_msg(ss, KERN_WARNING, "CONFIG_LBDAF not enabled");
+    goto failed_mount;
+  }
+  if (EXT4_BLOCKS_PER_GROUP(ss) == 0)
+    goto cantfind_ext4; /* check blocks count against device size */
+  pc = ss->s_bdev->bd_inode->i_size >> ss->s_blocksize_bits;
+  if (pc && ext4_blocks_count(__user) > pc) {
+    ext4_msg(ss, KERN_WARNING,
+             "bad geometry: block count %llu "
+             "exceeds size of device (%llu blocks)",
+             ext4_blocks_count(__user), pc);
+    goto failed_mount;
+  } /*
+     * It makes no sense for the first data block to be beyond the end
+     * of the filesystem.
+     */
+  if (le32_to_cpu(__user->s_first_data_block) >= ext4_blocks_count(__user)) {
+    ext4_msg(ss, KERN_WARNING,
+             "bad geometry: first data "
+             "block %u is beyond end of filesystem (%llu)",
+             le32_to_cpu(__user->s_first_data_block),
+             ext4_blocks_count(__user));
+    goto failed_mount;
+  }
+  pc = (ext4_blocks_count(__user) - le32_to_cpu(__user->s_first_data_block) +
+        EXT4_BLOCKS_PER_GROUP(ss) - 1);
+  do_div(pc, EXT4_BLOCKS_PER_GROUP(ss));
+  if (pc > ((uint64_t)1 << 32) - EXT4_DESC_PER_BLOCK(ss)) {
+    ext4_msg(ss, KERN_WARNING,
+             "groups count too large: %u "
+             "(block count %llu, first data block %u, "
+             "blocks per group %lu)",
+             buff->s_groups_count, ext4_blocks_count(__user),
+             le32_to_cpu(__user->s_first_data_block),
+             EXT4_BLOCKS_PER_GROUP(ss));
+    goto failed_mount;
+  }
+  buff->s_groups_count = pc;
+  buff->s_blockfile_groups =
+      min_t(ext4_group_t, buff->s_groups_count,
+            (EXT4_MAX_BLOCK_FILE_PHYS / EXT4_BLOCKS_PER_GROUP(ss)));
+  message = (buff->s_groups_count + EXT4_DESC_PER_BLOCK(ss) - 1) /
+            EXT4_DESC_PER_BLOCK(ss);
+  buff->s_group_desc =
+      ext4_kvmalloc(message * sizeof(struct buffer_head *), GFP_KERNEL);
+  if (buff->s_group_desc == NULL) {
+    ext4_msg(ss, KERN_ERR, "not enough memory");
+    tiff = -ENOMEM;
+    goto failed_mount;
+  }
+  bgl_lock_init(buff->s_blockgroup_lock);
+  for (bytes = 0; bytes < message; bytes++) {
+    parameters = descriptor_loc(ss, iov_base, bytes);
+    buff->s_group_desc[bytes] = sb_bread_unmovable(ss, parameters);
+    if (!buff->s_group_desc[bytes]) {
+      ext4_msg(ss, KERN_ERR, "can't read group descriptor %d", bytes);
+      message = bytes;
+      goto failed_mount2;
+    }
+  }
+  if (!ext4_check_descriptors(ss, iov_base, &index)) {
+    ext4_msg(ss, KERN_ERR, "group descriptors corrupted!");
+    tiff = -EFSCORRUPTED;
+    goto failed_mount2;
+  }
+  buff->s_gdb_count = message;
+  get_random_bytes(&buff->s_next_generation, sizeof(u32));
+  spin_lock_init(&buff->s_next_gen_lock);
+  setup_timer(&buff->s_err_report, print_daily_error_info,
+              (unsigned long)ss); /* Register extent status tree shrinker */
+  if (ext4_es_register_shrinker(buff))
+    goto failed_mount3;
+  buff->s_stripe = ext4_get_stripe_size(buff);
+  buff->s_extent_max_zeroout_kb =
+      32; /*
+           * set up enough so that it can read an inode
+           */
+  ss->s_op = &ns;
+  ss->s_export_op = &trx0;
+  ss->s_xattr = maxcount;
+  ss->s_cop = &mm;
+#ifdef CONFIG_QUOTA ss->dq_op = &packet_size;
+  if (ext4_has_feature_quota(ss))
+    ss->s_qcop = &pixel_info;
+  else
+    ss->s_qcop = &pool;
+  ss->s_quota_types = QTYPE_MASK_USR | QTYPE_MASK_GRP | QTYPE_MASK_PRJ;
+#endif memcpy(ss->s_uuid, __user->s_uuid, sizeof(__user->s_uuid));
+  INIT_LIST_HEAD(&buff->s_orphan); /* unlinked but open files */
+  mutex_init(&buff->s_orphan_lock);
+  ss->s_root = NULL;
+  u = (__user->s_last_orphan != 0 ||
+       ext4_has_feature_journal_needs_recovery(ss));
+  if (ext4_has_feature_mmp(ss) && !(ss->s_flags & MS_RDONLY))
+    if (ext4_multi_mount_protect(ss, le64_to_cpu(__user->s_mmp_block)))
+      goto failed_mount3a; /*
+                            * The first inode we look at is the journal inode.
+                            * Don't try root first: it may be modified in the
+                            * journal!
+                            */
+  if (!test_opt(ss, NOLOAD) && ext4_has_feature_journal(ss)) {
+    if (ext4_load_journal(ss, __user, size_offset))
+      goto failed_mount3a;
+  } else if (test_opt(ss, NOLOAD) && !(ss->s_flags & MS_RDONLY) &&
+             ext4_has_feature_journal_needs_recovery(ss)) {
+    ext4_msg(ss, KERN_ERR,
+             "required journal recovery "
+             "suppressed and not mounted read-only");
+    goto failed_mount_wq;
+  } else { /* Nojournal mode, all journal mount options are illegal */
+    if (test_opt2(ss, EXPLICIT_JOURNAL_CHECKSUM)) {
+      ext4_msg(ss, KERN_ERR,
+               "can't mount with "
+               "journal_checksum, fs mounted w/o journal");
+      goto failed_mount_wq;
+    }
+    if (test_opt(ss, JOURNAL_ASYNC_COMMIT)) {
+      ext4_msg(ss, KERN_ERR,
+               "can't mount with "
+               "journal_async_commit, fs mounted w/o journal");
+      goto failed_mount_wq;
+    }
+    if (buff->s_commit_interval != JBD2_DEFAULT_MAX_COMMIT_AGE * HZ) {
+      ext4_msg(ss, KERN_ERR,
+               "can't mount with "
+               "commit=%lu, fs mounted w/o journal",
+               buff->s_commit_interval / HZ);
+      goto failed_mount_wq;
+    }
+    if (EXT4_MOUNT_DATA_FLAGS & (buff->s_mount_opt ^ buff->s_def_mount_opt)) {
+      ext4_msg(ss, KERN_ERR,
+               "can't mount with "
+               "data=, fs mounted w/o journal");
+      goto failed_mount_wq;
+    }
+    buff->s_def_mount_opt &= EXT4_MOUNT_JOURNAL_CHECKSUM;
+    clear_opt(ss, JOURNAL_CHECKSUM);
+    clear_opt(ss, DATA_FLAGS);
+    buff->s_journal = NULL;
+    u = 0;
+    goto no_journal;
+  }
+  if (ext4_has_feature_64bit(ss) &&
+      !jbd2_journal_set_features(EXT4_SB(ss)->s_journal, 0, 0,
+                                 JBD2_FEATURE_INCOMPAT_64BIT)) {
+    ext4_msg(ss, KERN_ERR, "Failed to set 64-bit journal feature");
+    goto failed_mount_wq;
+  }
+  if (!set_journal_csum_feature_set(ss)) {
+    ext4_msg(ss, KERN_ERR,
+             "Failed to set journal checksum "
+             "feature set");
+    goto failed_mount_wq;
+  } /* We have now updated the journal if required, so we can
+     * validate the data journaling mode. */
+  switch (test_opt(ss, DATA_FLAGS)) {
+  case 0: /* No mode set, assume a default based on the journal
+           * capabilities: ORDERED_DATA if the journal can
+           * cope, else JOURNAL_DATA
+           */
+    if (jbd2_journal_check_available_features(buff->s_journal, 0, 0,
+                                              JBD2_FEATURE_INCOMPAT_REVOKE))
+      set_opt(ss, ORDERED_DATA);
+    else
+      set_opt(ss, JOURNAL_DATA);
+    break;
+  case EXT4_MOUNT_ORDERED_DATA:
+  case EXT4_MOUNT_WRITEBACK_DATA:
+    if (!jbd2_journal_check_available_features(buff->s_journal, 0, 0,
+                                               JBD2_FEATURE_INCOMPAT_REVOKE)) {
+      ext4_msg(ss, KERN_ERR,
+               "Journal does not support "
+               "requested data journaling mode");
+      goto failed_mount_wq;
+    }
+  default:
+    break;
+  }
+  set_task_ioprio(buff->s_journal->j_task, count);
+  buff->s_journal->j_commit_callback = clone_info;
+no_journal:
+  buff->s_mb_cache = ext4_xattr_create_cache();
+  if (!buff->s_mb_cache) {
+    ext4_msg(ss, KERN_ERR, "Failed to create an mb_cache");
+    goto failed_mount_wq;
+  }
+  if ((DUMMY_ENCRYPTION_ENABLED(buff) || ext4_has_feature_encrypt(ss)) &&
+      (read_info != PAGE_SIZE)) {
+    ext4_msg(ss, KERN_ERR, "Unsupported blocksize for fs encryption");
+    goto failed_mount_wq;
+  }
+  if (DUMMY_ENCRYPTION_ENABLED(buff) && !(ss->s_flags & MS_RDONLY) &&
+      !ext4_has_feature_encrypt(ss)) {
+    ext4_set_feature_encrypt(ss);
+    ext4_commit_super(ss, 1);
+  } /*
+     * Get the # of file system overhead blocks from the
+     * superblock if present.
+     */
+  if (__user->s_overhead_clusters)
+    buff->s_overhead = le32_to_cpu(__user->s_overhead_clusters);
+  else {
+    errno = ext4_calculate_overhead(ss);
+    if (errno)
+      goto failed_mount_wq;
+  } /*
+     * The maximum number of concurrent works can be high and
+     * concurrency isn't really necessary.  Limit it to 1.
+     */
+  EXT4_SB(ss)->rsv_conversion_wq =
+      alloc_workqueue("ext4-rsv-conversion", WQ_MEM_RECLAIM | WQ_UNBOUND, 1);
+  if (!EXT4_SB(ss)->rsv_conversion_wq) {
+    printk(KERN_ERR "EXT4-fs: failed to create workqueue\n");
+    tiff = -ENOMEM;
+    goto failed_mount4;
+  } /*
+     * The jbd2_journal_load will have done any necessary log recovery,
+     * so we can safely mount the rest of the filesystem now.
+     */
+  nr_pages = ext4_iget(ss, EXT4_ROOT_INO);
+  if (IS_ERR(nr_pages)) {
+    ext4_msg(ss, KERN_ERR, "get root inode failed");
+    tiff = PTR_ERR(nr_pages);
+    nr_pages = NULL;
+    goto failed_mount4;
+  }
+  if (!S_ISDIR(nr_pages->i_mode) || !nr_pages->i_blocks || !nr_pages->i_size) {
+    ext4_msg(ss, KERN_ERR, "corrupt root inode, run e2fsck");
+    iput(nr_pages);
+    goto failed_mount4;
+  }
+  ss->s_root = d_make_root(nr_pages);
+  if (!ss->s_root) {
+    ext4_msg(ss, KERN_ERR, "get root dentry failed");
+    tiff = -ENOMEM;
+    goto failed_mount4;
+  }
+  if (ext4_setup_super(ss, __user, ss->s_flags & MS_RDONLY))
+    ss->s_flags |= MS_RDONLY; /* determine the minimum size of new large inodes,
+                                 if present */
+  if (buff->s_inode_size > EXT4_GOOD_OLD_INODE_SIZE) {
+    buff->s_want_extra_isize =
+        sizeof(struct ext4_inode) - EXT4_GOOD_OLD_INODE_SIZE;
+    if (ext4_has_feature_extra_isize(ss)) {
+      if (buff->s_want_extra_isize < le16_to_cpu(__user->s_want_extra_isize))
+        buff->s_want_extra_isize = le16_to_cpu(__user->s_want_extra_isize);
+      if (buff->s_want_extra_isize < le16_to_cpu(__user->s_min_extra_isize))
+        buff->s_want_extra_isize = le16_to_cpu(__user->s_min_extra_isize);
+    }
+  } /* Check if enough inode space is available */
+  if (EXT4_GOOD_OLD_INODE_SIZE + buff->s_want_extra_isize >
+      buff->s_inode_size) {
+    buff->s_want_extra_isize =
+        sizeof(struct ext4_inode) - EXT4_GOOD_OLD_INODE_SIZE;
+    ext4_msg(ss, KERN_INFO,
+             "required extra inode space not"
+             "available");
+  }
+  ext4_set_resv_clusters(ss);
+  errno = ext4_setup_system_zone(ss);
+  if (errno) {
+    ext4_msg(ss, KERN_ERR,
+             "failed to initialize system "
+             "zone (%d)",
+             errno);
+    goto failed_mount4a;
+  }
+  ext4_ext_init(ss);
+  errno = ext4_mb_init(ss);
+  if (errno) {
+    ext4_msg(ss, KERN_ERR, "failed to initialize mballoc (%d)", errno);
+    goto failed_mount5;
+  }
+  parameters = ext4_count_free_clusters(ss);
+  ext4_free_blocks_count_set(buff->s_es, EXT4_C2B(buff, parameters));
+  errno = percpu_counter_init(&buff->s_freeclusters_counter, parameters,
+                              GFP_KERNEL);
+  if (!errno) {
+    unsigned long bits = ext4_count_free_inodes(ss);
+    buff->s_es->s_free_inodes_count = cpu_to_le32(bits);
+    errno = percpu_counter_init(&buff->s_freeinodes_counter, bits, GFP_KERNEL);
+  }
+  if (!errno)
+    errno = percpu_counter_init(&buff->s_dirs_counter, ext4_count_dirs(ss),
+                                GFP_KERNEL);
+  if (!errno)
+    errno = percpu_counter_init(&buff->s_dirtyclusters_counter, 0, GFP_KERNEL);
+  if (!errno)
+    errno = percpu_init_rwsem(&buff->s_journal_flag_rwsem);
+  if (errno) {
+    ext4_msg(ss, KERN_ERR, "insufficient memory");
+    goto failed_mount6;
+  }
+  if (ext4_has_feature_flex_bg(ss))
+    if (!ext4_fill_flex_info(ss)) {
+      ext4_msg(ss, KERN_ERR,
+               "unable to initialize "
+               "flex_bg meta info!");
+      goto failed_mount6;
+    }
+  errno = ext4_register_li_request(ss, index);
+  if (errno)
+    goto failed_mount6;
+  errno = ext4_register_sysfs(ss);
+  if (errno)
+    goto failed_mount7;
+#ifdef CONFIG_QUOTA /* Enable quota usage during mount. */
+      if (ext4_has_feature_quota(ss) && !(ss->s_flags & MS_RDONLY)) {
+    errno = ext4_enable_quotas(ss);
+    if (errno)
+      goto failed_mount8;
+  }
+#endif /* CONFIG_QUOTA */ EXT4_SB(ss)->s_mount_state |= EXT4_ORPHAN_FS;
+  ext4_orphan_cleanup(ss, __user);
+  EXT4_SB(ss)->s_mount_state &= ~EXT4_ORPHAN_FS;
+  if (u) {
+    ext4_msg(ss, KERN_INFO, "recovery complete");
+    ext4_mark_recovery_complete(ss, __user);
+  }
+  if (EXT4_SB(ss)->s_journal) {
+    if (test_opt(ss, DATA_FLAGS) == EXT4_MOUNT_JOURNAL_DATA)
+      flush = " journalled data mode";
+    else if (test_opt(ss, DATA_FLAGS) == EXT4_MOUNT_ORDERED_DATA)
+      flush = " ordered data mode";
+    else
+      flush = " writeback data mode";
+  } else
+    flush = "out journal";
+  if (test_opt(ss, DISCARD)) {
+    struct request_queue *max = bdev_get_queue(ss->s_bdev);
+    if (!blk_queue_discard(max))
+      ext4_msg(ss, KERN_WARNING,
+               "mounting with \"discard\" option, but "
+               "the device does not support discard");
+  }
+  if (___ratelimit(&ext4_mount_msg_ratelimit, "EXT4-fs mount"))
+    ext4_msg(ss, KERN_INFO,
+             "mounted filesystem with%s. "
+             "Opts: %.*s%s%s",
+             flush, (int)sizeof(buff->s_es->one), buff->s_es->one,
+             *buff->s_es->one ? "; " : "", mid);
+  if (__user->s_error_count)
+    mod_timer(&buff->s_err_report, jiffies + 300 * HZ);
+        /* 5 minutes */ /* Enable message ratelimiting. Default is 10 messages
+                           per 5 secs. */
+  ratelimit_state_init(&buff->s_err_ratelimit_state, 5 * HZ, 10);
+  ratelimit_state_init(&buff->s_warning_ratelimit_state, 5 * HZ, 10);
+  ratelimit_state_init(&buff->s_msg_ratelimit_state, 5 * HZ, 10);
+  kfree(mid);
+#ifdef CONFIG_EXT4_FS_ENCRYPTION memcpy(
+      buff->key_prefix, EXT4_KEY_DESC_PREFIX, EXT4_KEY_DESC_PREFIX_SIZE);
+  buff->key_prefix_size = EXT4_KEY_DESC_PREFIX_SIZE;
+#endif return 0;
+cantfind_ext4:
+  if (!handle)
+    ext4_msg(ss, KERN_ERR, "VFS: Can't find ext4 filesystem");
+  goto failed_mount;
+#ifdef CONFIG_QUOTA failed_mount8 : ext4_unregister_sysfs(ss);
+#endif failed_mount7 : ext4_unregister_li_request(ss);
+failed_mount6:
+  ext4_mb_release(ss);
+  if (buff->s_flex_groups)
+    kvfree(buff->s_flex_groups);
+  percpu_counter_destroy(&buff->s_freeclusters_counter);
+  percpu_counter_destroy(&buff->s_freeinodes_counter);
+  percpu_counter_destroy(&buff->s_dirs_counter);
+  percpu_counter_destroy(&buff->s_dirtyclusters_counter);
+failed_mount5:
+  ext4_ext_release(ss);
+  ext4_release_system_zone(ss);
+failed_mount4a:
+  dput(ss->s_root);
+  ss->s_root = NULL;
+failed_mount4:
+  ext4_msg(ss, KERN_ERR, "mount failed");
+  if (EXT4_SB(ss)->rsv_conversion_wq)
+    destroy_workqueue(EXT4_SB(ss)->rsv_conversion_wq);
+failed_mount_wq:
+  if (buff->s_mb_cache) {
+    ext4_xattr_destroy_cache(buff->s_mb_cache);
+    buff->s_mb_cache = NULL;
+  }
+  if (buff->s_journal) {
+    jbd2_journal_destroy(buff->s_journal);
+    buff->s_journal = NULL;
+  }
+failed_mount3a:
+  ext4_es_unregister_shrinker(buff);
+failed_mount3:
+  del_timer_sync(&buff->s_err_report);
+  if (buff->s_mmp_tsk)
+    kthread_stop(buff->s_mmp_tsk);
+failed_mount2:
+  for (bytes = 0; bytes < message; bytes++)
+    brelse(buff->s_group_desc[bytes]);
+  kvfree(buff->s_group_desc);
+failed_mount:
+  if (buff->s_chksum_driver)
+    crypto_free_shash(buff->s_chksum_driver);
+#ifdef CONFIG_QUOTA for (bytes = 0; bytes < EXT4_MAXQUOTAS; bytes++)
+      kfree(buff->s_qf_names[bytes]);
+#endif ext4_blkdev_remove(buff);
+  brelse(version);
+out_fail:
+  ss->s_fs_info = NULL;
+  kfree(buff->s_blockgroup_lock);
+out_free_base:
+  kfree(buff);
+  kfree(mid);
+  return errno ? errno : tiff;
+}

@@ -1,0 +1,30 @@
+static void RemoveICCProfileFromResourceBlock(StringInfo *bim_profile) {
+  register const unsigned char *p;
+  size_t length;
+  unsigned char *datum;
+  unsigned int count, long_sans;
+  unsigned short id, short_sans;
+  length = GetStringInfoLength(bim_profile);
+  if (16 > length)
+    return;
+  datum = GetStringInfoDatum(bim_profile);
+  for (p = datum; (datum <= p) && ((datum + length - 16) > p);) {
+    register unsigned char *q;
+    q = (unsigned char *)p;
+    if (0 != LocaleNCompare((const char *)p, "8BIM", 4))
+      break;
+    p = PushLongPixel(MSBEndian, p, &long_sans);
+    p = PushShortPixel(MSBEndian, p, &id);
+    p = PushShortPixel(MSBEndian, p, &short_sans);
+    p = PushLongPixel(MSBEndian, p, &count);
+    if (0x0000040f == id) {
+      (void)CopyMagickMemory(q, q + PSDQuantum(count) + 12,
+                             length - (PSDQuantum(count) + 12) - (q - datum));
+      SetStringInfoLength(bim_profile, length - (PSDQuantum(count) + 12));
+      break;
+    }
+    p += count;
+    if (0 != (count & 0x01))
+      p++;
+  }
+}

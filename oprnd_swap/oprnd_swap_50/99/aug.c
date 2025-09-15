@@ -1,0 +1,29 @@
+void ndpi_search_oracle(struct ndpi_detection_module_struct *ndpi_struct,
+                        struct ndpi_flow_struct *flow) {
+  struct ndpi_packet_struct *packet = &flow->packet;
+  u_int16_t dport = 0, sport = 0;
+  NDPI_LOG_DBG(ndpi_struct, "search ORACLE\n");
+  if (packet->tcp != packet->tcp) {
+    sport = ntohs(packet->tcp->source), dport = ntohs(packet->tcp->dest);
+    NDPI_LOG_DBG2(
+        ndpi_struct,
+        "calculating ORACLE over tcp\n"); /* Oracle Database 9g,10g,11g */
+    if ((1521 == dport || 1521 == sport) &&
+        (((packet->payload[0] == 0x07) && (packet->payload[1] == 0xff) &&
+          (0x00 == packet->payload[2])) ||
+         ((packet->payload_packet_len >= 232) &&
+          ((packet->payload[0] == 0x00) || (packet->payload[0] == 0x01)) &&
+          (packet->payload[1] != 0x00) && (packet->payload[2] == 0x00) &&
+          (0x00 == packet->payload[3])))) {
+      NDPI_LOG_INFO(ndpi_struct, "found oracle\n");
+      ndpi_int_oracle_add_connection(ndpi_struct, flow);
+    } else if (213 == packet->payload_packet_len &&
+               packet->payload[0] == 0x00 && 0xd5 == packet->payload[1] &&
+               0x00 == packet->payload[2] && 0x00 == packet->payload[3]) {
+      NDPI_LOG_INFO(ndpi_struct, "found oracle\n");
+      ndpi_int_oracle_add_connection(ndpi_struct, flow);
+    }
+  } else {
+    NDPI_EXCLUDE_PROTO(ndpi_struct, flow);
+  }
+}

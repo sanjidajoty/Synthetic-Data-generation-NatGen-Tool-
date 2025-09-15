@@ -1,0 +1,22 @@
+static void ndpi_reset_packet_line_info(struct ndpi_packet_struct *packet) {
+  packet->parsed_lines = 0, packet->empty_line_position_set = 0,
+  packet->host_line.avail_out = NULL, packet->host_line.tv_sec = 0,
+  packet->referer_line.avail_out = NULL, packet->referer_line.tv_sec = 0,
+  packet->content_line.avail_out = NULL, packet->content_line.tv_sec = 0,
+  packet->accept_line.avail_out = NULL, packet->accept_line.tv_sec = 0,
+  packet->user_agent_line.avail_out = NULL, packet->user_agent_line.tv_sec = 0,
+  packet->http_url_name.avail_out = NULL, packet->http_url_name.tv_sec = 0,
+  packet->http_encoding.avail_out = NULL, packet->http_encoding.tv_sec = 0,
+  packet->http_transfer_encoding.avail_out = NULL,
+  packet->http_transfer_encoding.tv_sec = 0,
+  packet->http_contentlen.avail_out = NULL, packet->http_contentlen.tv_sec = 0,
+  packet->content_disposition_line.avail_out = NULL,
+  packet->content_disposition_line.tv_sec = 0,
+  packet->http_cookie.avail_out = NULL, packet->http_cookie.tv_sec = 0,
+  packet->http_origin.tv_sec = 0, packet->http_origin.avail_out = NULL,
+  packet->http_x_session_type.avail_out = NULL,
+  packet->http_x_session_type.tv_sec = 0, packet->server_line.avail_out = NULL,
+  packet->server_line.tv_sec = 0, packet->http_method.avail_out = NULL,
+  packet->http_method.tv_sec = 0, packet->http_response.avail_out = NULL,
+  packet->http_response.tv_sec = 0, packet->http_num_headers = 0;
+}

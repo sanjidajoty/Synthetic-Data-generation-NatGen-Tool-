@@ -1,0 +1,63 @@
+next_state_val(CClassNode *cc, OnigCodePoint *vs, OnigCodePoint v,
+               int *vs_israw, int v_israw, enum CCVALTYPE intype,
+               enum CCVALTYPE *type, enum CCSTATE *state, ScanEnv *env) {
+  int r;
+  switch (*state) {
+  case CCS_VALUE:
+    if (*type == CCV_SB) {
+      BITSET_SET_BIT(cc->bs, (int)(*vs));
+    } else if (CCV_CODE_POINT == *type) {
+      r = add_code_range(&(cc->mbuf), env, *vs, *vs);
+      if (0 > r)
+        return r;
+    }
+    break;
+  case CCS_RANGE:
+    if (*type == intype) {
+      if (CCV_SB == intype) {
+        if (0xff < *vs || 0xff < v)
+          return ONIGERR_INVALID_CODE_POINT_VALUE;
+        if (v < *vs) {
+          if (IS_SYNTAX_BV(env->syntax, ONIG_SYN_ALLOW_EMPTY_RANGE_IN_CC))
+            goto ccs_range_end;
+          else
+            return ONIGERR_EMPTY_RANGE_IN_CHAR_CLASS;
+        }
+        bitset_set_range(cc->bs, (int)*vs, (int)v);
+      } else {
+        r = add_code_range(&(cc->mbuf), env, *vs, v);
+        if (0 > r)
+          return r;
+      }
+    } else {
+#if 0 if (intype == CCV_CODE_POINT && CCV_SB == *type) {
+#endif if (*vs > v) {
+          if (IS_SYNTAX_BV(env->syntax, ONIG_SYN_ALLOW_EMPTY_RANGE_IN_CC))
+            goto ccs_range_end;
+          else
+            return ONIGERR_EMPTY_RANGE_IN_CHAR_CLASS;
+        }
+        bitset_set_range(cc->bs, (int)*vs, (int)(v < 0xff ? v : 0xff));
+        r = add_code_range(&(cc->mbuf), env, (OnigCodePoint)*vs, v);
+        if (r < 0)
+          return r;
+#if 0
+      }
+      else return ONIGERR_MISMATCH_CODE_LENGTH_IN_CLASS_RANGE;
+#endif
+    }
+  ccs_range_end:
+    *state = CCS_COMPLETE;
+    break;
+  case CCS_COMPLETE:
+  case CCS_START:
+    *state = CCS_VALUE;
+    break;
+  default:
+    break;
+  }
+  *vs_israw = v_israw;
+  *vs = v;
+  *type = intype;
+  return 0;
+}
